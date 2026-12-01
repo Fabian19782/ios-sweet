@@ -41,6 +41,22 @@ QEMU_VTIMER_INTID = 27
 
 BOOT_MANIFEST_HASH = hashlib.sha384(b'sweet boot manifest').digest()
 
+# --plato: Xiaomi 12T (MT6895 / Dimensity 8100). Values from the phone's own
+# live FDT, /proc/iomem and dmesg (see the plato-port notes):
+#   RAM: iomem "fd280000-23effffff : System RAM" (one contiguous bank).
+#   GICv3: DT reg <0x0c000000 0x40000>, <0x0c040000 0x200000>.
+#   Timer: 13 MHz, arm,armv8-timer <PPI 11> = INTID 27 (virtual).
+#   Framebuffer: LK atag videolfb 0xfd91f000, 1220x2712, pitch 1248 px.
+# CPU7 is kept by the plato shim as the command-mode panel refresher
+# (it re-sends the frame every ~33 ms), so the ADT lists cores 0..6 only.
+PLATO = dict(
+    phys_base=0x100000000, mem_size=0x100000000,
+    gicd=(0x0c000000, 0x40000), gicr=(0x0c040000, 0x200000),
+    timebase=13000000, vtimer_intid=27,
+    fb=(0xfd91f000, 1248 * 4 * 2720), fb_w=1220, fb_h=2712, fb_stride=1248 * 4,
+    ncpus=7, ecid=0x504c41544f000001,  # 'PLATO' + 1, synthetic
+)
+
 # The iOS userland is the iPhone X (iPhone10,3 / D22AP) IPSW. MobileGestalt
 # derives product type, device class, home-button-less UI, artwork etc. from
 # the root identity and /product of the real D22AP device tree. That tree is
@@ -74,13 +90,28 @@ def node(name, props=(), children=()):
     return n
 
 
-def build(seed=None, qemu=False, highmem=False):
-    """qemu=True: same tree, but with QEMU virt's GIC addresses and CNTFRQ (tools/qemu-sweet.py)."""
+def build(seed=None, qemu=False, highmem=False, plato=False):
+    """qemu=True: same tree, but with QEMU virt's GIC addresses and CNTFRQ (tools/qemu-sweet.py).
+    plato=True: Xiaomi 12T (MT6895) hardware, see PLATO."""
     phys_base, mem_size = (HIGH_PHYS_BASE, HIGH_MEM_SIZE) if highmem else (PHYS_BASE, MEM_SIZE)
+    gicd_size, gicr_size = GICD_SIZE, GICR_SIZE
+    vtimer_intid = QEMU_VTIMER_INTID if qemu else VTIMER_INTID
+    fb, fb_size, fb_w, fb_h, fb_stride = FB, FB_SIZE, FB_W, FB_H, FB_STRIDE
+    ncpus, ecid = (1 if qemu else 8), SWEET_ECID
+    if plato:
+        P = PLATO
+        phys_base, mem_size = P['phys_base'], P['mem_size']
+        (gicd_p, gicd_size), (gicr_p, gicr_size) = P['gicd'], P['gicr']
+        vtimer_intid = P['vtimer_intid']
+        fb, fb_size = P['fb']
+        fb_w, fb_h, fb_stride = P['fb_w'], P['fb_h'], P['fb_stride']
+        ncpus, ecid = P['ncpus'], P['ecid']
     # Carve the panic log off the top so the kernel never allocates over it.
     panic_base = phys_base + mem_size - PANIC_LOG_SIZE
     mem_size -= PANIC_LOG_SIZE
     gicd, gicr, timebase = (QEMU_GICD, QEMU_GICR, QEMU_TIMEBASE) if qemu else (GICD, GICR, TIMEBASE)
+    if plato:
+        gicd, gicr, timebase = gicd_p, gicr_p, PLATO['timebase']
     seed = seed if seed is not None else os.urandom(64)
     phandle = iter(range(1, 1000))
     ph = lambda: ('AAPL,phandle', u32(next(phandle)))
@@ -111,7 +142,7 @@ def build(seed=None, qemu=False, highmem=False):
         # files), so e.g. DataMigration never records LastSystemVersion and
         # migrates on every boot. Synthetic ECID (not the phone's); chip-id
         # of the A11 that the iPhone X userland expects.
-        ('unique-chip-id', struct.pack('<Q', SWEET_ECID)),
+        ('unique-chip-id', struct.pack('<Q', ecid)),
         ('chip-id', u32(0x8015)),
         # Security status as on a dev-fused, undemoted board (tuple 0,0,1,1):
         # MobileGestalt reads these from /chosen, and mobileactivationd's
@@ -134,11 +165,11 @@ def build(seed=None, qemu=False, highmem=False):
     # and uses cpus=N to select an initial prefix (N <= 8).
     # QEMU retains its original single-CPU tree: its MPIDRs differ from sweet.
     cpu_nodes = []
-    for core in range(1 if qemu else 8):
+    for core in range(ncpus):
         cpu_nodes.append(node(f'cpu{core}', [
             ph(),
             ('device_type', cstr('cpu')),
-            ('compatible', cstr('qcom,kryo470') + cstr('ARM,v8')),
+            ('compatible', (cstr('arm,cortex-a55') if plato else cstr('qcom,kryo470')) + cstr('ARM,v8')),
             ('reg', u32(core << 8)),  # actual MPIDR Aff1:Aff0, NOT logical ID
             ('cpu-id', u32(core)),   # descriptive: XNU assigns IDs by DT order
             ('cluster-id', u32(0)),  # descriptive; see ml_parse_cpu_topology
@@ -162,8 +193,8 @@ def build(seed=None, qemu=False, highmem=False):
         ph(),
         ('compatible', cstr('arm,gic-v3')),
         ('interrupt-controller', b''),
-        ('virtual-timer-intid', u32(QEMU_VTIMER_INTID if qemu else VTIMER_INTID)),
-        ('reg', u64(gicd - SOC_BASE, GICD_SIZE, gicr - SOC_BASE, GICR_SIZE)),
+        ('virtual-timer-intid', u32(vtimer_intid)),
+        ('reg', u64(gicd - SOC_BASE, gicd_size, gicr - SOC_BASE, gicr_size)),
     ])
     arm_io = node('arm-io', [
         ph(),
@@ -191,10 +222,10 @@ def build(seed=None, qemu=False, highmem=False):
 
     fbcon = node('sweet-fbcon', [
         ph(),
-        ('reg', u64(FB, FB_SIZE)),
-        ('width', u32(FB_W)),
-        ('height', u32(FB_H)),
-        ('stride', u32(FB_STRIDE)),
+        ('reg', u64(fb, fb_size)),
+        ('width', u32(fb_w)),
+        ('height', u32(fb_h)),
+        ('stride', u32(fb_stride)),
     ])
 
     # bsd/dev/sweet_ufs.c: the UFS host ABL leaves running (absolute physical reg).
@@ -238,11 +269,13 @@ def build(seed=None, qemu=False, highmem=False):
         ('manufacturer', cstr('Apple Inc.')),
         ('#address-cells', u32(2)),
         ('#size-cells', u32(2)),
-    ], [chosen, defaults, cpus, arm_io, fbcon, buttons, pram] + product + ([] if qemu else [ufs]))
+    # plato: no UFS node yet (sweet_ufs.c drives Qualcomm's UFS host; the
+    # MT6895 host at 0x112b0000 needs its own driver first).
+    ], [chosen, defaults, cpus, arm_io, fbcon, buttons, pram] + product + ([] if qemu or plato else [ufs]))
 
 
 if __name__ == '__main__':
-    root = build(qemu='--qemu' in sys.argv, highmem='--highmem' in sys.argv)
+    root = build(qemu='--qemu' in sys.argv, highmem='--highmem' in sys.argv, plato='--plato' in sys.argv)
     blob = adt.serialize(root)
     open(sys.argv[1], 'wb').write(blob)
     if '--dump' in sys.argv:
