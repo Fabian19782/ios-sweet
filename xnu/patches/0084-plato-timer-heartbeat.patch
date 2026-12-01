@@ -1,14 +1,15 @@
 diff --git a/iokit/Kernel/arm/SweetPlatformExpert.cpp b/iokit/Kernel/arm/SweetPlatformExpert.cpp
-index 0631685..3483870 100644
+index 0631685..ff08e9f 100644
 --- a/iokit/Kernel/arm/SweetPlatformExpert.cpp
 +++ b/iokit/Kernel/arm/SweetPlatformExpert.cpp
-@@ -9,6 +9,42 @@
+@@ -9,6 +9,43 @@
  #include <IOKit/IOPlatformExpert.h>
  #include <IOKit/IODeviceTreeSupport.h>
  #include <IOKit/IOLib.h>
 +#include <kern/thread.h>
 +#include <mach/mach_time.h>
-+#include <machine/machine_routines.h>
++/* ml_io_map is not exported to IOKit headers; declare it (osfmk/arm/machine_routines.h). */
++extern "C" vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 +
 +/*
 + * PLATO diagnostic (0084): XNU stalls after AppleCLCD on the Xiaomi 12T.
@@ -45,7 +46,7 @@ index 0631685..3483870 100644
  
  class SweetPlatformExpert : public IODTPlatformExpert {
  	OSDeclareDefaultStructors(SweetPlatformExpert);
-@@ -31,6 +67,10 @@ SweetPlatformExpert::start(IOService *provider)
+@@ -31,6 +68,10 @@ SweetPlatformExpert::start(IOService *provider)
  	}
  	registerService();
  	IOLog("SWEET: platform expert registered\n");
