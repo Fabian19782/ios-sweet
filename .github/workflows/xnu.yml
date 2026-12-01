@@ -1,4 +1,5 @@
 name: xnu
+# Fork for the Xiaomi 12T (plato, MT6895) port; SWEET builds unchanged.
 
 on:
   workflow_dispatch:
