@@ -229,10 +229,12 @@ def build(seed=None, qemu=False, highmem=False, plato=False):
     ])
 
     # bsd/dev/sweet_ufs.c: the UFS host ABL leaves running (absolute physical reg).
+    # plato: MT6895 UFSHCI, iomem "112b0000-112b22ff : ufshci@112b0000"; the
+    # driver only uses standard UFSHCI registers and LK's running link.
     ufs = node('sweet-ufs', [
         ph(),
-        ('compatible', cstr('qcom,ufshc')),
-        ('reg', u64(UFS, UFS_SIZE)),
+        ('compatible', cstr('mediatek,mt8183-ufshci') if plato else cstr('qcom,ufshc')),
+        ('reg', u64(0x112b0000, 0x2300) if plato else u64(UFS, UFS_SIZE)),
     ])
 
     # pmap_compute_max_asids requires the node even when no overrides are set.
@@ -269,9 +271,7 @@ def build(seed=None, qemu=False, highmem=False, plato=False):
         ('manufacturer', cstr('Apple Inc.')),
         ('#address-cells', u32(2)),
         ('#size-cells', u32(2)),
-    # plato: no UFS node yet (sweet_ufs.c drives Qualcomm's UFS host; the
-    # MT6895 host at 0x112b0000 needs its own driver first).
-    ], [chosen, defaults, cpus, arm_io, fbcon, buttons, pram] + product + ([] if qemu or plato else [ufs]))
+    ], [chosen, defaults, cpus, arm_io, fbcon, buttons, pram] + product + ([] if qemu else [ufs]))
 
 
 if __name__ == '__main__':
