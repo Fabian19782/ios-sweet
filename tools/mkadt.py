@@ -169,7 +169,8 @@ def build(seed=None, qemu=False, highmem=False, plato=False):
         cpu_nodes.append(node(f'cpu{core}', [
             ph(),
             ('device_type', cstr('cpu')),
-            ('compatible', (cstr('arm,cortex-a55') if plato else cstr('qcom,kryo470')) + cstr('ARM,v8')),
+            # SweetCPU matches IONameMatch 'qcom,kryo470' (KernelConfigTables.cpp); keep it first on plato too.
+            ('compatible', cstr('qcom,kryo470') + (cstr('arm,cortex-a55') if plato else b'') + cstr('ARM,v8')),
             ('reg', u32(core << 8)),  # actual MPIDR Aff1:Aff0, NOT logical ID
             ('cpu-id', u32(core)),   # descriptive: XNU assigns IDs by DT order
             ('cluster-id', u32(0)),  # descriptive; see ml_parse_cpu_topology
