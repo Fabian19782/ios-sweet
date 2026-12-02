@@ -1,8 +1,8 @@
 diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
-index d3cc418..4960868 100644
+index d3cc418..6b4bb4f 100644
 --- a/bsd/dev/sweet_ufs.c
 +++ b/bsd/dev/sweet_ufs.c
-@@ -500,6 +500,44 @@ ufs_mtk_device_init(void)
+@@ -500,6 +500,43 @@ ufs_mtk_device_init(void)
  	return 0;
  }
  
@@ -40,14 +40,13 @@ index d3cc418..4960868 100644
 +	}
 +	uint32_t is = ufs_rd(REG_IS), hcs = ufs_rd(REG_HCS);
 +	ufs_wr(REG_IS, is);
-+	printf("SWEET UFS: power mode HS-G4x2: bad 0x%x is 0x%x upmcrs %u
-+", bad, is, (hcs >> 8) & 7);
++	printf("SWEET UFS: power mode HS-G4x2: bad 0x%x is 0x%x upmcrs %u\n", bad, is, (hcs >> 8) & 7);
 +}
 +
  static int
  ufs_take_over_host(void)
  {
-@@ -778,6 +816,11 @@ sweet_ufs_init(void)
+@@ -778,6 +815,11 @@ sweet_ufs_init(void)
  	if (!error && reinit) {
  		error = ufs_mtk_device_init();
  	}
