@@ -256,6 +256,24 @@ def build(seed=None, qemu=False, highmem=False, plato=False):
     ])
 
     product_props = d22ap_product()
+    if product_props and plato:
+        # The iPhone X tree says artwork-display-gamut P3, so MobileGestalt/UIKit
+        # ask for wide colour: SpringBoard snapshots in 'w30r' (10-bit),
+        # backdrops in 'b3a8' (10-bit + alpha plane), half-float 'RGhA'. CPU
+        # rendering of those gave black app launches and flashing materials.
+        # Declare an sRGB panel: plain 8-bit BGRA everywhere.
+        product_props = [(k, cstr('sRGB') if k == 'artwork-display-gamut' else v)
+                         for k, v in product_props]
+        # MobileGestalt DeviceSupportsASTC (key ji56BO1mUeT7Qg9RO7Er9w) = feature
+        # set class or fallbacks contain APPLE2 / MTL2,2. With it, SpringBoard,
+        # SplashBoard, PaperBoardUI, CoreUI and ImageIO store images as ASTC
+        # GPU textures, which the CPU renderer draws magenta/black (wallpaper,
+        # app launch snapshots). Drop APPLE2 from the fallbacks.
+        def no_apple2(v):
+            parts = v.rstrip(b'\0').split(b':')
+            return b':'.join(p for p in parts if p not in (b'APPLE2', b'MTL2,2')) + b'\0'
+        product_props = [(k, no_apple2(v) if k == 'graphics-featureset-fallbacks' else v)
+                         for k, v in product_props]
     product = [node('product', [ph()] + product_props)] if product_props else []
 
     # Panic log region. /pram reg = <phys size>; it sits just above the
