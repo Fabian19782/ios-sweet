@@ -1,0 +1,96 @@
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
+index 0944626..bad850e 100644
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -130,6 +130,15 @@ public:
+ 	uintptr_t     fBuf[3];
+ 	uint32_t      fFlipSeq, fFlipReq;
+ 	bool          fFlipCleared;
++	/*
++	 * SwapWait (sel 6, scalars [swap id, timeout, 0]): CoreAnimation calls it
++	 * before it reuses a buffer. Returning at once let backboardd draw into a
++	 * surface that was still being copied (mixed frames) and render
++	 * unthrottled (CPU taken from apps). Wait until a frame with an id >= the
++	 * requested one has been copied to the panel (at most 50 ms).
++	 */
++	uint32_t      fSubmittedSwap, fShownSwap;
++	uint64_t      fSwapWaits, fSwapWaitTimeouts;
+ 
+ 	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
+ 	void addClient(IOMobileFramebufferUserClient *client);
+@@ -228,6 +237,8 @@ AppleCLCD::start(IOService *provider)
+ 	return true;
+ }
+ 
++static uint32_t get32(const uint8_t *p, uint32_t off);
++
+ void
+ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
+ {
+@@ -247,6 +258,8 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
+ 		client->notify(SWEET_FB_NOTIFY_VSYNC, values, 6);
+ 	}
+ 	if (fb->fPowerOff) {
++		fb->fShownSwap = fb->fSubmittedSwap;
++		IOLockWakeup(fb->fLock, &fb->fShownSwap, false);
+ 		/* Fade out: halve every channel each vsync, then black, then idle. */
+ 		uint32_t step = fb->fFadeStep;
+ 		if (step <= 6) {
+@@ -279,7 +292,14 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
+ 	IOLockUnlock(fb->fLock);
+ 	if (rec != NULL) {
+ 		fb->present(rec);
++		uint32_t id = get32(rec, 0x50);
+ 		IOFreeData(rec, SWEET_FB_SWAP_REC_SIZE);
++		IOLockLock(fb->fLock);
++		if ((int32_t)(id - fb->fShownSwap) > 0) {
++			fb->fShownSwap = id;
++		}
++		IOLockWakeup(fb->fLock, &fb->fShownSwap, false);
++		IOLockUnlock(fb->fLock);
+ 	}
+ 	sender->setTimeoutUS(SWEET_FB_VSYNC_US);
+ }
+@@ -383,9 +403,15 @@ AppleCLCD::swap(const uint8_t *rec)
+ 	IOLockLock(fLock);
+ 	memcpy(fPending, rec, SWEET_FB_SWAP_REC_SIZE);
+ 	fDirty = true;
++	uint32_t id = get32(rec, 0x50);
++	if ((int32_t)(id - fSubmittedSwap) > 0) {
++		fSubmittedSwap = id;
++	}
++	uint64_t waits = fSwapWaits, timeouts = fSwapWaitTimeouts;
+ 	IOLockUnlock(fLock);
+ 	if ((++sweet_fb_swap_count % 1000) == 0) {
+-		IOLog("SWEET FB: %llu swaps\n", sweet_fb_swap_count);
++		IOLog("SWEET FB: %llu swaps, %llu swap waits, %llu timed out\n",
++		    sweet_fb_swap_count, waits, timeouts);
+ 	}
+ }
+ 
+@@ -649,7 +675,24 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
+ 			IOLog("SWEET FB: display %s\n", off ? "off" : "on");
+ 		}
+ 		break;
+-	case kSweetFBSwapWait:
++	case kSweetFBSwapWait: {
++		uint32_t id = args->scalarInputCount >= 1 ? (uint32_t)args->scalarInput[0] : 0;
++		uint64_t limit, deadline;
++		nanoseconds_to_absolutetime(50 * NSEC_PER_MSEC, &limit);
++		deadline = mach_absolute_time() + limit;
++		IOLockLock(fFB->fLock);
++		fFB->fSwapWaits++;
++		while (id != 0 && (int32_t)(fFB->fSubmittedSwap - id) >= 0 &&
++		    (int32_t)(fFB->fShownSwap - id) < 0 && !fFB->fPowerOff) {
++			if (IOLockSleepDeadline(fFB->fLock, &fFB->fShownSwap, deadline,
++			    THREAD_UNINT) == THREAD_TIMED_OUT) {
++				fFB->fSwapWaitTimeouts++;
++				break;
++			}
++		}
++		IOLockUnlock(fFB->fLock);
++		break;
++	}
+ 	default:
+ 		break;
+ 	}
