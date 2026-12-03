@@ -7,8 +7,13 @@ bearssl_sha=7bea48e5e850ab4cafbe68d3765cdaba13a86d6f
 bearssl_tmp=$(mktemp -d)
 trap 'rm -rf "$bearssl_tmp"' EXIT
 git init -q "$bearssl_tmp"
-git -C "$bearssl_tmp" fetch -q --depth 1 \
-    https://www.bearssl.org/git/BearSSL "$bearssl_sha"
+# bearssl.org's git server can be down (502): fall back to GitHub mirrors of
+# the same history. The sha check below pins the exact content either way.
+for url in https://www.bearssl.org/git/BearSSL \
+           https://github.com/mitchcapper/BearSSL \
+           https://github.com/zystem/BearSSL; do
+    git -C "$bearssl_tmp" fetch -q --depth 1 "$url" "$bearssl_sha" && break
+done
 git -C "$bearssl_tmp" checkout -q FETCH_HEAD
 [[ "$(git -C "$bearssl_tmp" rev-parse HEAD)" == "$bearssl_sha" ]]
 python3 - "$bearssl_tmp" <<'PY'
