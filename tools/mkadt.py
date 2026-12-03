@@ -47,14 +47,15 @@ BOOT_MANIFEST_HASH = hashlib.sha384(b'sweet boot manifest').digest()
 #   GICv3: DT reg <0x0c000000 0x40000>, <0x0c040000 0x200000>.
 #   Timer: 13 MHz, arm,armv8-timer <PPI 11> = INTID 27 (virtual).
 #   Framebuffer: LK atag videolfb 0xfd91f000, 1220x2712, pitch 1248 px.
-# CPU7 is kept by the plato shim as the command-mode panel refresher
-# (it re-sends the frame every ~33 ms), so the ADT lists cores 0..6 only.
+# CPU3 (a Cortex-A55) is kept by the plato shim as the command-mode panel
+# refresher (it re-sends the frame every ~33 ms), so the ADT lists cores
+# 0-2 (A55) and 4-7 (A78, 2.85 GHz after the shim's cpufreq-hw request).
 PLATO = dict(
     phys_base=0x100000000, mem_size=0x100000000,
     gicd=(0x0c000000, 0x40000), gicr=(0x0c040000, 0x200000),
     timebase=13000000, vtimer_intid=27,
     fb=(0xfd91f000, 1248 * 4 * 2720), fb_w=1220, fb_h=2712, fb_stride=1248 * 4,
-    ncpus=7, ecid=0x504c41544f000001,  # 'PLATO' + 1, synthetic
+    ncpus=7, cores=(0, 1, 2, 4, 5, 6, 7), ecid=0x504c41544f000001,  # 'PLATO' + 1, synthetic
 )
 
 # The iOS userland is the iPhone X (iPhone10,3 / D22AP) IPSW. MobileGestalt
@@ -165,14 +166,15 @@ def build(seed=None, qemu=False, highmem=False, plato=False):
     # and uses cpus=N to select an initial prefix (N <= 8).
     # QEMU retains its original single-CPU tree: its MPIDRs differ from sweet.
     cpu_nodes = []
-    for core in range(ncpus):
-        cpu_nodes.append(node(f'cpu{core}', [
+    cores = PLATO['cores'] if plato else tuple(range(ncpus))
+    for idx, core in enumerate(cores):
+        cpu_nodes.append(node(f'cpu{idx}', [
             ph(),
             ('device_type', cstr('cpu')),
             # SweetCPU matches IONameMatch 'qcom,kryo470' (KernelConfigTables.cpp); keep it first on plato too.
             ('compatible', cstr('qcom,kryo470') + (cstr('arm,cortex-a55') if plato else b'') + cstr('ARM,v8')),
             ('reg', u32(core << 8)),  # actual MPIDR Aff1:Aff0, NOT logical ID
-            ('cpu-id', u32(core)),   # descriptive: XNU assigns IDs by DT order
+            ('cpu-id', u32(idx)),    # descriptive: XNU assigns IDs by DT order
             ('cluster-id', u32(0)),  # descriptive; see ml_parse_cpu_topology
             ('cluster-type', u32(0)),  # homogeneous CLUSTER_TYPE_SMP, not AMP
             ('die-cluster-id', u32(0)),
