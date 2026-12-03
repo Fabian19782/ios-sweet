@@ -1,90 +1,30 @@
 diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
-index 7f90c56..b3c9cf7 100644
+index 7f90c56..5991723 100644
 --- a/iokit/Kernel/arm/SweetSurface.cpp
 +++ b/iokit/Kernel/arm/SweetSurface.cpp
-@@ -721,6 +721,20 @@ IOSurfaceRootUserClient::create(IOExternalMethodArguments *args)
- 	return ret;
+@@ -803,7 +803,14 @@ sweet_surface_seed_out(SweetSurface *s, void *seedOut, bool bump)
+ 	return kIOReturnSuccess;
  }
  
-+static uint32_t sweet_surface_lookups_logged;
-+
-+static void
-+sweet_surface_log_lookup(const char *how, uint32_t id, IOReturn ret)
-+{
-+	if (sweet_surface_lookups_logged >= 80) {
-+		return;
-+	}
-+	char name[32];
-+	proc_selfname(name, sizeof(name));
-+	sweet_surface_lookups_logged++;
-+	IOLog("SWEET SURF: %s lookup by %s id %u -> 0x%x\n", name, how, id, ret);
-+}
-+
- IOReturn
- IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
-     __unused IOExternalMethodDispatch *dispatch, __unused OSObject *target,
-@@ -746,6 +760,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
- 			ret = sweet_surface_get(s) ? returnSurface(s, args) : kIOReturnNotFound;
- 			s->release();
+-/* Retained surface this client created or looked up, or NULL. */
++/*
++ * Retained surface for the lock / unlock traps, or NULL: one this client holds,
++ * else any live surface with that id. The traps only read or bump the seed;
++ * CA renders snapshots into surfaces SpringBoard created, and a failed lock
++ * made CA::OGL::SWContext::make_buffer_current skip the destination, so every
++ * server-rendered snapshot stayed black. (No new strings or globals here: the
++ * builds that added some did not boot, see plato-port NOTES v20.)
++ */
+ static SweetSurface *
+ sweet_surface_held(IOLock *lock, OSArray *refs, uint32_t id)
+ {
+@@ -818,6 +825,9 @@ sweet_surface_held(IOLock *lock, OSArray *refs, uint32_t id)
  		}
-+		sweet_surface_log_lookup("id", (uint32_t)arg0, ret);
- 		sweet_surf_log_once("sel", selector);
- 		return ret;
  	}
-@@ -756,6 +771,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
- 		if (ret == kIOReturnSuccess) {
- 			ret = (s != NULL && sweet_surface_get(s)) ? returnSurface(s, args) : kIOReturnBadArgument;
- 		}
-+		sweet_surface_log_lookup("port", s != NULL ? s->id : 0, ret);
- 		OSSafeReleaseNULL(obj);
- 		sweet_surf_log_once("sel", selector);
- 		return ret;
-@@ -821,11 +837,38 @@ sweet_surface_held(IOLock *lock, OSArray *refs, uint32_t id)
+ 	IOLockUnlock(lock);
++	if (s == NULL) {
++		s = sweet_surface_copy(id);
++	}
  	return s;
  }
  
-+/*
-+ * Lock / unlock only read or bump the seed in the state page; the pixels are
-+ * mapped by create / lookup. A surface this client does not hold (CA renders
-+ * snapshots into surfaces SpringBoard created) still locks if it exists:
-+ * failing here made CA::OGL::SWContext::make_buffer_current skip the
-+ * destination, so every server-rendered snapshot stayed black.
-+ */
-+static uint32_t sweet_surface_lock_misses;
-+
-+static SweetSurface *
-+sweet_surface_for_lock(IOLock *lock, OSArray *refs, uint32_t id, const char *what)
-+{
-+	SweetSurface *s = sweet_surface_held(lock, refs, id);
-+	if (s != NULL) {
-+		return s;
-+	}
-+	s = sweet_surface_copy(id);
-+	if (sweet_surface_lock_misses < 40) {
-+		char name[32];
-+		proc_selfname(name, sizeof(name));
-+		sweet_surface_lock_misses++;
-+		IOLog("SWEET SURF: %s %s id %u not held by the client -> %s\n",
-+		    name, what, id, s != NULL ? "global" : "missing");
-+	}
-+	return s;
-+}
-+
- IOReturn
- IOSurfaceRootUserClient::trapLock(void *id, __unused void *options, void *seedOut,
-     void *, void *, void *)
- {
--	SweetSurface *s = sweet_surface_held(fLock, fRefs, (uint32_t)(uintptr_t)id);
-+	SweetSurface *s = sweet_surface_for_lock(fLock, fRefs, (uint32_t)(uintptr_t)id, "lock");
- 	if (s == NULL) {
- 		return kIOReturnNotFound;
- 	}
-@@ -838,7 +881,7 @@ IOReturn
- IOSurfaceRootUserClient::trapUnlock(void *id, void *options, void *seedOut,
-     void *, void *, void *)
- {
--	SweetSurface *s = sweet_surface_held(fLock, fRefs, (uint32_t)(uintptr_t)id);
-+	SweetSurface *s = sweet_surface_for_lock(fLock, fRefs, (uint32_t)(uintptr_t)id, "unlock");
- 	if (s == NULL) {
- 		return kIOReturnNotFound;
- 	}
