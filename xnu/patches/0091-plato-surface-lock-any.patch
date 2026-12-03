@@ -1,8 +1,8 @@
 diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
-index 7f90c56..783cd1d 100644
+index 7f90c56..b3c9cf7 100644
 --- a/iokit/Kernel/arm/SweetSurface.cpp
 +++ b/iokit/Kernel/arm/SweetSurface.cpp
-@@ -721,6 +721,21 @@ IOSurfaceRootUserClient::create(IOExternalMethodArguments *args)
+@@ -721,6 +721,20 @@ IOSurfaceRootUserClient::create(IOExternalMethodArguments *args)
  	return ret;
  }
  
@@ -17,14 +17,13 @@ index 7f90c56..783cd1d 100644
 +	char name[32];
 +	proc_selfname(name, sizeof(name));
 +	sweet_surface_lookups_logged++;
-+	IOLog("SWEET SURF: %s lookup by %s id %u -> 0x%x
-+", name, how, id, ret);
++	IOLog("SWEET SURF: %s lookup by %s id %u -> 0x%x\n", name, how, id, ret);
 +}
 +
  IOReturn
  IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
      __unused IOExternalMethodDispatch *dispatch, __unused OSObject *target,
-@@ -746,6 +761,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
+@@ -746,6 +760,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
  			ret = sweet_surface_get(s) ? returnSurface(s, args) : kIOReturnNotFound;
  			s->release();
  		}
@@ -32,7 +31,7 @@ index 7f90c56..783cd1d 100644
  		sweet_surf_log_once("sel", selector);
  		return ret;
  	}
-@@ -756,6 +772,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
+@@ -756,6 +771,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
  		if (ret == kIOReturnSuccess) {
  			ret = (s != NULL && sweet_surface_get(s)) ? returnSurface(s, args) : kIOReturnBadArgument;
  		}
@@ -40,7 +39,7 @@ index 7f90c56..783cd1d 100644
  		OSSafeReleaseNULL(obj);
  		sweet_surf_log_once("sel", selector);
  		return ret;
-@@ -821,11 +838,38 @@ sweet_surface_held(IOLock *lock, OSArray *refs, uint32_t id)
+@@ -821,11 +837,38 @@ sweet_surface_held(IOLock *lock, OSArray *refs, uint32_t id)
  	return s;
  }
  
@@ -80,7 +79,7 @@ index 7f90c56..783cd1d 100644
  	if (s == NULL) {
  		return kIOReturnNotFound;
  	}
-@@ -838,7 +882,7 @@ IOReturn
+@@ -838,7 +881,7 @@ IOReturn
  IOSurfaceRootUserClient::trapUnlock(void *id, void *options, void *seedOut,
      void *, void *, void *)
  {
